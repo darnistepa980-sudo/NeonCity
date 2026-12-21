@@ -1,0 +1,846 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,
+initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>NEON CITY</title>
+
+<style>
+* {
+    margin:0;
+    padding:0;
+    box-sizing:border-box;
+    -webkit-user-select:none;
+    user-select:none;
+    touch-action:none;
+}
+body {
+    background:#080b16;
+    overflow:hidden;
+    font-family:Arial,sans-serif;
+}
+canvas {
+    position:fixed;
+    inset:0;
+    width:100%;
+    height:100%;
+}
+#menu {
+    position:fixed;
+    inset:0;
+    background:linear-gradient(140deg,#090e24,#28113c);
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    color:white;
+    z-index:5;
+}
+h1 {
+    font-size:clamp(36px,9vw,90px);
+    color:#00f5ff;
+    text-shadow:0 0 25px #00bfff;
+    font-style:italic;
+}
+h2 {
+    color:#ff36ae;
+    letter-spacing:6px;
+    margin-bottom:22px;
+}
+button {
+    background:#00efbc;
+    border:0;
+    border-radius:14px;
+    padding:16px 50px;
+    color:#071b24;
+    font-size:21px;
+    font-weight:bold;
+}
+p {
+    margin:9px;
+    color:#c3d1ff;
+    font-size:14px;
+    text-align:center;
+}
+</style>
+</head>
+
+<body>
+
+<canvas id="game"></canvas>
+
+<div id="menu">
+    <h1>NEON CITY</h1>
+    <h2>UNDERGROUND</h2>
+    <button id="play">ИГРАТЬ</button>
+    <p>Собирай деньги и уходи от полиции</p>
+    <p>Левый джойстик — движение • Справа — нитро</p>
+    <p>ANDROID EDITION • V0.1</p>
+</div>
+
+<script>
+const canvas=document.getElementById("game");
+const c=canvas.getContext("2d");
+
+let W,H;
+
+function resize(){
+    W=canvas.width=innerWidth;
+    H=canvas.height=innerHeight;
+}
+resize();
+window.addEventListener("resize",resize);
+
+const S=420;
+const road=132;
+
+let running=false;
+let money=0;
+
+try{
+    money=Number(localStorage.getItem("cash"))||0;
+}catch(e){}
+
+let player={
+    x:0,
+    y:0,
+    a:0,
+    v:0,
+    nitro:100,
+    hp:100
+};
+
+let wanted=0;
+let heat=0;
+let cops=[];
+let packages=[];
+let message="";
+let messageTime=0;
+let immunity=0;
+let gameTime=0;
+
+let stick={
+    id:null,
+    x:0,
+    y:0
+};
+
+let boostId=null;
+let keys={};
+
+const colors=[
+    "#182944",
+    "#28304c",
+    "#312447",
+    "#17394a",
+    "#302b53"
+];
+
+function mod(n,m){
+    return ((n%m)+m)%m;
+}
+
+function dist(a,b){
+    return Math.hypot(a.x-b.x,a.y-b.y);
+}
+
+function save(){
+    try{
+        localStorage.setItem("cash",money);
+    }catch(e){}
+}
+
+function notify(text){
+    message=text;
+    messageTime=2.2;
+}
+
+function street(x,y){
+    let X=Math.abs(mod(x+S/2,S)-S/2);
+    let Y=Math.abs(mod(y+S/2,S)-S/2);
+    return X<road/2-13 || Y<road/2-13;
+}
+
+function spawnPackage(){
+    let x=Math.round(player.x/S)
+        +Math.floor(Math.random()*7)-3;
+    let y=Math.round(player.y/S)
+        +Math.floor(Math.random()*7)-3;
+
+    let p={x:x*S,y:y*S};
+
+    if(Math.random()<0.5){
+        p.x+=Math.random()*300-150;
+    }else{
+        p.y+=Math.random()*300-150;
+    }
+
+    packages.push(p);
+}
+
+for(let i=0;i<18;i++){
+    spawnPackage();
+}
+
+packages.push({x:170,y:0});
+
+function spawnCop(){
+    let x=Math.round(player.x/S)*S;
+    let y=Math.round(player.y/S)*S;
+
+    let side=Math.floor(Math.random()*4);
+
+    if(side===0)x+=S;
+    if(side===1)x-=S;
+    if(side===2)y+=S;
+    if(side===3)y-=S;
+
+    cops.push({
+        x:x,
+        y:y,
+        a:0,
+        target:null
+    });
+}
+
+function joystickCenter(){
+    return {x:100,y:H-95};
+}
+
+canvas.addEventListener("pointerdown",e=>{
+    if(!running)return;
+
+    canvas.setPointerCapture(e.pointerId);
+
+    if(e.clientX<W*0.5 && stick.id===null){
+        stick.id=e.pointerId;
+        moveStick(e);
+    }else if(e.clientX>=W*0.5){
+        boostId=e.pointerId;
+    }
+});
+
+function moveStick(e){
+    if(e.pointerId!==stick.id)return;
+
+    let j=joystickCenter();
+    let x=e.clientX-j.x;
+    let y=e.clientY-j.y;
+    let d=Math.max(55,Math.hypot(x,y));
+
+    stick.x=x/d;
+    stick.y=y/d;
+}
+
+canvas.addEventListener("pointermove",moveStick);
+
+function release(e){
+    if(e.pointerId===stick.id){
+        stick.id=null;
+        stick.x=0;
+        stick.y=0;
+    }
+
+    if(e.pointerId===boostId){
+        boostId=null;
+    }
+}
+
+canvas.addEventListener("pointerup",release);
+canvas.addEventListener("pointercancel",release);
+canvas.addEventListener("lostpointercapture",release);
+
+window.addEventListener("keydown",e=>{
+    keys[e.code]=true;
+});
+
+window.addEventListener("keyup",e=>{
+    keys[e.code]=false;
+});
+
+window.addEventListener("blur",()=>{
+    keys={};
+    stick.id=null;
+    stick.x=0;
+    stick.y=0;
+    boostId=null;
+});
+
+document.getElementById("play").onclick=()=>{
+    document.getElementById("menu").style.display="none";
+    running=true;
+    notify("Найди зелёные денежные метки!");
+};
+
+function update(dt){
+
+    gameTime+=dt;
+    messageTime-=dt;
+    immunity-=dt;
+
+    let dx=stick.x;
+    let dy=stick.y;
+
+    if(keys.KeyW||keys.ArrowUp)dy=-1;
+    if(keys.KeyS||keys.ArrowDown)dy=1;
+    if(keys.KeyA||keys.ArrowLeft)dx=-1;
+    if(keys.KeyD||keys.ArrowRight)dx=1;
+
+    let power=Math.min(1,Math.hypot(dx,dy));
+
+    if(power>0.1){
+        let target=Math.atan2(dy,dx);
+
+        let difference=Math.atan2(
+            Math.sin(target-player.a),
+            Math.cos(target-player.a)
+        );
+
+        player.a+=difference*Math.min(1,dt*9);
+    }
+
+    let boost=(boostId!==null||keys.Space)
+        &&player.nitro>1&&power>0.1;
+
+    let maxSpeed=boost?510:285;
+
+    if(boost){
+        player.nitro=Math.max(0,player.nitro-dt*28);
+    }else{
+        player.nitro=Math.min(100,player.nitro+dt*9);
+    }
+
+    let targetSpeed=power*maxSpeed;
+
+    player.v+=(targetSpeed-player.v)
+        *Math.min(1,dt*3.8);
+
+    let nx=player.x+Math.cos(player.a)*player.v*dt;
+    let ny=player.y+Math.sin(player.a)*player.v*dt;
+
+    let hit=false;
+
+    if(street(nx,player.y)){
+        player.x=nx;
+    }else{
+        hit=true;
+    }
+
+    if(street(player.x,ny)){
+        player.y=ny;
+    }else{
+        hit=true;
+    }
+
+    if(hit){
+        if(player.v>190&&immunity<=0){
+            player.hp-=4;
+            immunity=0.6;
+        }
+
+        player.v*=0.65;
+    }
+
+    for(let i=packages.length-1;i>=0;i--){
+        let p=packages[i];
+
+        if(dist(player,p)<36){
+
+            let reward=250+Math.floor(Math.random()*500);
+
+            money+=reward;
+            save();
+
+            packages.splice(i,1);
+            spawnPackage();
+
+            wanted=Math.min(5,wanted+1);
+            heat=18;
+
+            notify("+ $"+reward+" • Полиция заметила тебя!");
+
+        }else if(dist(player,p)>1900){
+            packages.splice(i,1);
+            spawnPackage();
+        }
+    }
+
+    if(wanted>0){
+        heat-=dt;
+
+        if(heat<=0){
+            wanted--;
+            heat=12;
+
+            if(wanted===0){
+                cops=[];
+                notify("Ты ушёл от полиции!");
+            }
+        }
+    }
+
+    while(cops.length<wanted){
+        spawnCop();
+    }
+
+    while(cops.length>wanted){
+        cops.pop();
+    }
+
+    for(let cop of cops){
+
+        if(dist(cop,player)>1800){
+            cop.x=Math.round(player.x/S)*S+S;
+            cop.y=Math.round(player.y/S)*S;
+            cop.target=null;
+        }
+
+        if(!cop.target||dist(cop,cop.target)<5){
+
+            let gx=Math.round(cop.x/S)*S;
+            let gy=Math.round(cop.y/S)*S;
+
+            cop.x=gx;
+            cop.y=gy;
+
+            let px=player.x-gx;
+            let py=player.y-gy;
+
+            if(Math.abs(px)>Math.abs(py)){
+                cop.target={
+                    x:gx+Math.sign(px)*S,
+                    y:gy
+                };
+            }else{
+                cop.target={
+                    x:gx,
+                    y:gy+Math.sign(py)*S
+                };
+            }
+        }
+
+        let tx=cop.target.x;
+        let ty=cop.target.y;
+
+        if(Math.abs(cop.x-player.x)<25||
+           Math.abs(cop.y-player.y)<25){
+
+            tx=player.x;
+            ty=player.y;
+        }
+
+        cop.a=Math.atan2(ty-cop.y,tx-cop.x);
+
+        let speed=145+wanted*15;
+
+        let cx=cop.x+Math.cos(cop.a)*speed*dt;
+        let cy=cop.y+Math.sin(cop.a)*speed*dt;
+
+        if(street(cx,cy)){
+            cop.x=cx;
+            cop.y=cy;
+        }else{
+            cop.target=null;
+        }
+
+        if(dist(player,cop)<34&&immunity<=0){
+            player.hp-=12;
+            immunity=1;
+            player.v*=0.5;
+            notify("Полиция атакует!");
+        }
+    }
+
+    if(player.hp<=0){
+
+        money=Math.max(0,money-500);
+        save();
+
+        player.x=0;
+        player.y=0;
+        player.v=0;
+        player.hp=100;
+        player.nitro=100;
+
+        wanted=0;
+        cops=[];
+        immunity=3;
+
+        notify("Задержание! Штраф до $500");
+    }
+}
+
+function rect(x,y,w,h,color){
+    c.fillStyle=color;
+    c.fillRect(x,y,w,h);
+}
+
+function circle(x,y,r,color){
+    c.beginPath();
+    c.arc(x,y,r,0,Math.PI*2);
+    c.fillStyle=color;
+    c.fill();
+}
+
+function text(t,x,y,size,color,align="left"){
+    c.font="bold "+size+"px Arial";
+    c.textAlign=align;
+    c.fillStyle=color;
+    c.fillText(t,x,y);
+}
+
+function drawCity(){
+
+    rect(
+        player.x-W,
+        player.y-H,
+        W*2,H*2,
+        "#252c39"
+    );
+
+    let minX=Math.floor((player.x-W/2)/S)-1;
+    let maxX=Math.ceil((player.x+W/2)/S)+1;
+
+    let minY=Math.floor((player.y-H/2)/S)-1;
+    let maxY=Math.ceil((player.y+H/2)/S)+1;
+
+    for(let i=minX;i<=maxX;i++){
+        for(let j=minY;j<=maxY;j++){
+
+            let x=i*S;
+            let y=j*S;
+
+            rect(
+                x+road/2,y+road/2,
+                S-road,S-road,
+                "#535d74"
+            );
+
+            let bx=x+80;
+            let by=y+80;
+            let size=S-160;
+
+            let color=colors[
+                mod(i*13+j*7,colors.length)
+            ];
+
+            rect(bx+7,by+9,size,size,"#0b1120");
+            rect(bx,by,size,size,color);
+
+            rect(
+                bx+12,by+12,
+                size-24,size-24,
+                "#131d32"
+            );
+
+            let neon=(i+j)%2===0
+                ?"#00d9ff":"#ed39bd";
+
+            rect(bx,by,size,3,neon);
+
+            for(let k=0;k<8;k++){
+
+                rect(
+                    bx+16+k*30,
+                    by+9,
+                    14,5,
+                    k%3===0?"#ffe27c":neon
+                );
+
+                rect(
+                    bx+16+k*30,
+                    by+size-12,
+                    14,5,
+                    "#8cbfff"
+                );
+            }
+
+            for(let k=0;k<4;k++){
+                rect(
+                    bx+30+k*49,
+                    by+55,
+                    31,40,
+                    "#34425a"
+                );
+
+                rect(
+                    bx+34+k*49,
+                    by+59,
+                    23,30,
+                    "#233147"
+                );
+            }
+
+            for(let k=75;k<S-65;k+=38){
+
+                rect(
+                    x+k,y-2,
+                    20,4,
+                    "#998959"
+                );
+
+                rect(
+                    x-2,y+k,
+                    4,20,
+                    "#998959"
+                );
+            }
+
+            for(let k=-42;k<=42;k+=14){
+                rect(x+k,y+53,7,12,"#8590a0");
+                rect(x+53,y+k,12,7,"#8590a0");
+            }
+
+            for(let k=100;k<340;k+=80){
+                circle(x+k,y+70,5,"#b5ffff");
+                circle(x+70,y+k,5,"#b5ffff");
+            }
+
+            if(mod(i+j,5)===0){
+                text(
+                    "NEON",
+                    bx+size/2,
+                    by+165,
+                    28,
+                    neon,
+                    "center"
+                );
+            }
+        }
+    }
+}
+
+function drawCar(car,police=false){
+
+    c.save();
+    c.translate(car.x,car.y);
+    c.rotate(car.a);
+
+    rect(-21,-10,46,24,"#10131c");
+
+    rect(-15,-14,10,5,"#05070c");
+    rect(9,-14,10,5,"#05070c");
+
+    rect(-15,9,10,5,"#05070c");
+    rect(9,9,10,5,"#05070c");
+
+    rect(
+        -22,-11,44,22,
+        police?"#e5ecff":"#ff365d"
+    );
+
+    rect(
+        -12,-9,23,18,
+        police?"#142037":"#671834"
+    );
+
+    rect(5,-8,7,16,"#69d7ff");
+    rect(-13,-8,6,16,"#243952");
+
+    rect(19,-9,5,5,"#fff9c1");
+    rect(19,4,5,5,"#fff9c1");
+
+    rect(-23,-9,4,5,"#ff153e");
+    rect(-23,4,4,5,"#ff153e");
+
+    if(police){
+
+        let flash=Math.floor(gameTime*8)%2;
+
+        rect(
+            -4,-10,7,10,
+            flash?"#ff003c":"#390d1e"
+        );
+
+        rect(
+            -4,0,7,10,
+            flash?"#10205c":"#0084ff"
+        );
+
+    }else if(player.v>310){
+
+        rect(-38,-7,16,5,"#06faff");
+        rect(-38,2,16,5,"#06faff");
+    }
+
+    c.restore();
+}
+
+function drawMap(){
+
+    let size=Math.min(135,H*0.32);
+
+    let x=W-size-16;
+    let y=16;
+
+    c.save();
+
+    rect(x,y,size,size,"#091424e8");
+
+    c.beginPath();
+    c.rect(x,y,size,size);
+    c.clip();
+
+    let scale=0.087;
+
+    for(let i=-4;i<=4;i++){
+
+        let mx=x+size/2+
+            (Math.round(player.x/S)*S+i*S-player.x)*scale;
+
+        let my=y+size/2+
+            (Math.round(player.y/S)*S+i*S-player.y)*scale;
+
+        rect(mx-5,y,10,size,"#43526c");
+        rect(x,my-5,size,10,"#43526c");
+    }
+
+    for(let p of packages){
+        circle(
+            x+size/2+(p.x-player.x)*scale,
+            y+size/2+(p.y-player.y)*scale,
+            3,"#00ff93"
+        );
+    }
+
+    for(let p of cops){
+        circle(
+            x+size/2+(p.x-player.x)*scale,
+            y+size/2+(p.y-player.y)*scale,
+            4,"#ff244d"
+        );
+    }
+
+    circle(x+size/2,y+size/2,5,"white");
+
+    c.restore();
+
+    c.strokeStyle="#00dfff";
+    c.lineWidth=2;
+    c.strokeRect(x,y,size,size);
+}
+
+function bar(x,y,w,value,color){
+    rect(x,y,w,9,"#273346");
+    rect(x,y,w*Math.max(0,value)/100,9,color);
+}
+
+function hud(){
+
+    rect(12,12,187,101,"#07101ed9");
+
+    text("$ "+money,24,39,24,"#43ffac");
+
+    text(
+        "★".repeat(wanted)+"☆".repeat(5-wanted),
+        24,65,22,"#ffd34d"
+    );
+
+    text("HP",24,85,12,"white");
+    bar(59,76,125,player.hp,"#ff385d");
+
+    text("N2O",24,103,12,"white");
+    bar(59,94,125,player.nitro,"#15ceff");
+
+    drawMap();
+
+    text(
+        Math.round(player.v*0.59)+" KM/H",
+        W/2,H-22,23,"#ffffff","center"
+    );
+
+    if(messageTime>0){
+
+        let width=Math.min(360,W*0.6);
+
+        rect(W/2-width/2,18,width,37,"#07101ee0");
+
+        text(
+            message,
+            W/2,42,
+            W<700?12:16,
+            "#ffffff","center"
+        );
+    }
+
+    let j=joystickCenter();
+
+    circle(j.x,j.y,66,"#b4cfff30");
+    circle(j.x,j.y,55,"#091a3560");
+
+    circle(
+        j.x+stick.x*45,
+        j.y+stick.y*45,
+        28,"#a7ecffb0"
+    );
+
+    circle(
+        W-95,H-92,58,
+        boostId!==null?"#00dcff90":"#00aaff40"
+    );
+
+    circle(W-95,H-92,46,"#06385891");
+
+    text(
+        "NITRO",
+        W-95,H-86,19,
+        "#ffffff","center"
+    );
+}
+
+function draw(){
+
+    c.clearRect(0,0,W,H);
+
+    c.save();
+
+    c.translate(
+        W/2-player.x,
+        H/2-player.y
+    );
+
+    drawCity();
+
+    for(let p of packages){
+
+        let pulse=20+Math.sin(gameTime*4)*4;
+
+        circle(p.x,p.y,pulse,"#00ff8840");
+        circle(p.x,p.y,15,"#00c970");
+
+        text("$",p.x,p.y+7,20,"white","center");
+    }
+
+    for(let cop of cops){
+        drawCar(cop,true);
+    }
+
+    drawCar(player);
+
+    c.restore();
+
+    hud();
+}
+
+let last=performance.now();
+
+function loop(now){
+
+    let dt=Math.min((now-last)/1000,0.035);
+
+    last=now;
+
+    if(running){
+        update(dt);
+        draw();
+    }
+
+    requestAnimationFrame(loop);
+}
+
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>
