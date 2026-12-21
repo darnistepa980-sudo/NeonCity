@@ -22,8 +22,9 @@ jobs:
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-            - name: Setup Android SDK
+          java-version: '17'   
+          
+            - name Setup Android SDK
         run: |
           echo "Using preinstalled Android SDK"
           echo "ANDROID_HOME=$ANDROID_HOME"
