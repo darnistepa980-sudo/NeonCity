@@ -1,0 +1,240 @@
+name: Build Neon City APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download game
+        uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android tools
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Create Android project
+        run: |
+          mkdir -p app/assets
+          mkdir -p app/src/com/neoncity/game
+          mkdir -p output/classes
+          mkdir -p output/dex
+          mkdir -p release
+
+          cp index.html app/assets/index.html
+
+          cat > app/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest
+              xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.neoncity.game"
+              android:versionCode="1"
+              android:versionName="0.1">
+
+              <uses-sdk
+                  android:minSdkVersion="26"
+                  android:targetSdkVersion="35" />
+
+              <application
+                  android:label="Neon City"
+                  android:hardwareAccelerated="true"
+                  android:allowBackup="false"
+                  android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
+
+                  <activity
+                      android:name=".MainActivity"
+                      android:screenOrientation="sensorLandscape"
+                      android:configChanges="orientation|screenSize|keyboardHidden"
+                      android:exported="true">
+
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/com/neoncity/game/MainActivity.java <<'EOF'
+          package com.neoncity.game;
+
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.view.View;
+          import android.view.WindowManager;
+          import android.webkit.WebView;
+          import android.webkit.WebSettings;
+          import android.webkit.WebViewClient;
+
+          public class MainActivity extends Activity {
+
+              private WebView web;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+
+                  getWindow().addFlags(
+                      WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
+                  );
+
+                  web = new WebView(this);
+
+                  WebSettings settings = web.getSettings();
+
+                  settings.setJavaScriptEnabled(true);
+                  settings.setDomStorageEnabled(true);
+                  settings.setAllowFileAccess(false);
+                  settings.setAllowContentAccess(false);
+                  settings.setBlockNetworkLoads(true);
+
+                  web.setWebViewClient(new WebViewClient());
+
+                  web.setBackgroundColor(0xFF080B16);
+
+                  web.setVerticalScrollBarEnabled(false);
+                  web.setHorizontalScrollBarEnabled(false);
+
+                  setContentView(web);
+
+                  fullscreen();
+
+                  web.loadUrl("file:///android_asset/index.html");
+              }
+
+              private void fullscreen() {
+                  getWindow().getDecorView().setSystemUiVisibility(
+                      View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY |
+                      View.SYSTEM_UI_FLAG_FULLSCREEN |
+                      View.SYSTEM_UI_FLAG_HIDE_NAVIGATION |
+                      View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN |
+                      View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION |
+                      View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                  );
+              }
+
+              @Override
+              public void onWindowFocusChanged(boolean focus) {
+                  super.onWindowFocusChanged(focus);
+
+                  if (focus) {
+                      fullscreen();
+                  }
+              }
+
+              @Override
+              protected void onPause() {
+                  super.onPause();
+                  web.onPause();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+
+                  if (web != null) {
+                      web.onResume();
+                  }
+              }
+
+              @Override
+              protected void onDestroy() {
+
+                  if (web != null) {
+                      web.destroy();
+                  }
+
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+      - name: Compile APK
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+
+          ANDROID_JAR="$ANDROID_HOME/platforms/android-35/android.jar"
+
+          javac \
+            --release 8 \
+            -classpath "$ANDROID_JAR" \
+            -d output/classes \
+            app/src/com/neoncity/game/MainActivity.java
+
+          jar cf output/classes.jar -C output/classes .
+
+          "$BT/d8" \
+            --lib "$ANDROID_JAR" \
+            --min-api 26 \
+            --output output/dex \
+            output/classes.jar
+
+          "$BT/aapt" package \
+            -f \
+            -M app/AndroidManifest.xml \
+            -A app/assets \
+            -I "$ANDROID_JAR" \
+            -F output/unsigned.apk
+
+          zip -j output/unsigned.apk output/dex/classes.dex
+
+          "$BT/zipalign" \
+            -f 4 \
+            output/unsigned.apk \
+            output/aligned.apk
+
+      - name: Sign APK
+        run: |
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+
+          PASS="$(openssl rand -hex 24)"
+          export PASS
+
+          keytool -genkeypair \
+            -keystore output/game.jks \
+            -storepass:env PASS \
+            -keypass:env PASS \
+            -alias neoncity \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -dname "CN=Neon City Game"
+
+          "$BT/apksigner" sign \
+            --ks output/game.jks \
+            --ks-key-alias neoncity \
+            --ks-pass env:PASS \
+            --key-pass env:PASS \
+            --out release/NeonCity.apk \
+            output/aligned.apk
+
+          "$BT/apksigner" verify \
+            --verbose \
+            release/NeonCity.apk
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NeonCity-Android
+          path: release/NeonCity.apk
+          retention-days: 30
