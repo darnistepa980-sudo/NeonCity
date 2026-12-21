@@ -24,12 +24,26 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+            - name: Setup Android SDK
+        run: |
+          echo "Using preinstalled Android SDK"
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
       - name: Install Android tools
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          SDK="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+
+          if [ ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ] || \
+             [ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt" ]; then
+            "$SDK" --sdk_root="$ANDROID_HOME" \
+              "platforms;android-35" \
+              "build-tools;35.0.0"
+          fi
+
+          echo "Android SDK ready"
+          ls "$ANDROID_HOME/build-tools/35.0.0"
 
       - name: Create Android project
         run: |
@@ -38,7 +52,7 @@ jobs:
           mkdir -p output/classes
           mkdir -p output/dex
           mkdir -p release
-
+          
           cp index.html app/assets/index.html
 
           cat > app/AndroidManifest.xml <<'EOF'
