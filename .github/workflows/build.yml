@@ -23,7 +23,6 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-
             - name: Setup Android SDK
         run: |
           echo "Using preinstalled Android SDK"
